@@ -6,6 +6,8 @@ import threading
 import logging
 from typing import Optional, Callable
 
+import serial.tools.list_ports
+
 from config import SystemConfig, TankId, PumpAction
 from modbus_client import ModbusRTUClient
 from tank_controller import TankController
@@ -144,7 +146,7 @@ class AttitudeIndicator(tk.Canvas):
                          fill=COLORS["pitch_color"], font=("Consolas", 11, "bold"))
         self.create_text(cx, cy + r + 15, text=f"ROLL {self._roll:+.1f}°",
                          fill=COLORS["roll_color"], font=("Consolas", 11, "bold"))
-        self.create_text(cx + r + 5, cy - r + 5, text=f"YAW {self._yaw:+.1f}°",
+        self.create_text(cx + r + 5, cy - r + 5, text=f"ACC-Z {self._yaw:+.3f}g",
                          fill=COLORS["text_secondary"], font=("Consolas", 9), anchor="ne")
 
 
@@ -348,7 +350,12 @@ class MainWindow(tk.Tk):
         self._imu = IMUReader(self._client, config)
         self._attitude = AttitudeController(config.attitude, self._imu)
         self._connected = False
+        self._disconnecting = False
         self._auto_stable = False
+        self._auto_running = False  # 自动稳定线程运行标志
+        self._auto_thread = None
+        self._imu_running = False  # IMU轮询线程运行标志
+        self._imu_thread = None
         self._key_states = {}
 
         self.title("升降网箱模型控制系统 v1.0")
@@ -408,34 +415,56 @@ class MainWindow(tk.Tk):
         ctrl = tk.Frame(card, bg=COLORS["card"])
         ctrl.pack(fill=tk.X, padx=12, pady=4)
 
-        labels = ["串口:", "波特率:", "校验:"]
         self._serial_var = tk.StringVar(value=self._config.serial.port)
         self._baud_var = tk.StringVar(value=str(self._config.serial.baudrate))
         self._parity_var = tk.StringVar(value=self._config.serial.parity)
 
-        for i, lbl in enumerate(labels):
-            tk.Label(ctrl, text=lbl, bg=COLORS["card"], fg=COLORS["text"],
-                     font=("Microsoft YaHei", 12)).grid(row=0, column=i * 2, padx=(0, 4))
+        tk.Label(ctrl, text="串口:", bg=COLORS["card"], fg=COLORS["text"],
+                 font=("Microsoft YaHei", 12)).grid(row=0, column=0, padx=(0, 4))
 
-        serial_entry = ttk.Combobox(ctrl, textvariable=self._serial_var, width=8,
-                                     values=["COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8"])
-        serial_entry.grid(row=0, column=1, padx=(0, 12))
+        self._serial_entry = ttk.Combobox(ctrl, textvariable=self._serial_var, width=10,
+                                           values=self._get_available_ports())
+        self._serial_entry.grid(row=0, column=1, padx=(0, 4))
+
+        self._refresh_btn = ControlButton(ctrl, "⟳", COLORS["accent"], 36, 36,
+                                           callback=self._refresh_ports)
+        self._refresh_btn.grid(row=0, column=2, padx=(0, 8))
+
+        tk.Label(ctrl, text="波特率:", bg=COLORS["card"], fg=COLORS["text"],
+                 font=("Microsoft YaHei", 12)).grid(row=0, column=3, padx=(0, 4))
 
         baud_entry = ttk.Combobox(ctrl, textvariable=self._baud_var, width=7,
                                    values=["9600", "19200", "38400", "115200"])
-        baud_entry.grid(row=0, column=3, padx=(0, 12))
+        baud_entry.grid(row=0, column=4, padx=(0, 12))
+
+        tk.Label(ctrl, text="校验:", bg=COLORS["card"], fg=COLORS["text"],
+                 font=("Microsoft YaHei", 12)).grid(row=0, column=5, padx=(0, 4))
 
         parity_entry = ttk.Combobox(ctrl, textvariable=self._parity_var, width=4,
                                      values=["N", "E", "O"])
-        parity_entry.grid(row=0, column=5, padx=(0, 12))
+        parity_entry.grid(row=0, column=6, padx=(0, 12))
 
         self._connect_btn = ControlButton(ctrl, "连接", COLORS["accent"], 90, 40,
                                            callback=self._toggle_connection)
-        self._connect_btn.grid(row=0, column=6, padx=(8, 0))
+        self._connect_btn.grid(row=0, column=7, padx=(8, 0))
 
         self._status_label = tk.Label(ctrl, text="● 未连接", bg=COLORS["card"],
                                        fg=COLORS["danger"], font=("Microsoft YaHei", 12))
-        self._status_label.grid(row=0, column=7, padx=(12, 0))
+        self._status_label.grid(row=0, column=8, padx=(12, 0))
+
+    def _get_available_ports(self) -> list:
+        """获取系统可用串口列表"""
+        ports = [p.device for p in serial.tools.list_ports.comports()]
+        if not ports:
+            ports = ["COM1", "COM2", "COM3"]
+        return sorted(ports)
+
+    def _refresh_ports(self):
+        """刷新串口列表"""
+        ports = self._get_available_ports()
+        self._serial_entry.config(values=ports)
+        if ports and self._serial_var.get() not in ports:
+            self._serial_var.set(ports[0])
 
     def _build_attitude_panel(self, parent):
         card = self._card(parent, "姿态监控")
@@ -477,12 +506,12 @@ class MainWindow(tk.Tk):
 
         yaw_frame = tk.Frame(gauge_row, bg=COLORS["card"])
         yaw_frame.pack(side=tk.LEFT, expand=True, fill=tk.X)
-        tk.Label(yaw_frame, text="YAW", bg=COLORS["card"], fg="#BF5AF2",
+        tk.Label(yaw_frame, text="ACC-Z", bg=COLORS["card"], fg="#BF5AF2",
                  font=("Consolas", 22, "bold")).pack()
-        self._yaw_value = tk.Label(yaw_frame, text="+0.00°", bg=COLORS["card"],
+        self._accz_value = tk.Label(yaw_frame, text="+0.0000g", bg=COLORS["card"],
                                     fg="#BF5AF2",
                                     font=("Consolas", 28, "bold"))
-        self._yaw_value.pack()
+        self._accz_value.pack()
 
         auto_frame = tk.Frame(info_frame, bg=COLORS["card"])
         auto_frame.pack(pady=(28, 4))
@@ -557,11 +586,11 @@ class MainWindow(tk.Tk):
             tk.Label(f, text=f"{name}舱:", bg=COLORS["card"], fg=COLORS["text"],
                      font=("Microsoft YaHei", 13, "bold"), width=5, anchor="e").pack(side=tk.LEFT)
             ControlButton(f, "排水", COLORS["drain"], 60, 30,
-                          lambda t=tid: self._tank.set_pump(t, PumpAction.DRAIN)).pack(side=tk.LEFT, padx=2)
+                          lambda t=tid: self._async_set_pump(t, PumpAction.DRAIN)).pack(side=tk.LEFT, padx=2)
             ControlButton(f, "注水", COLORS["fill"], 60, 30,
-                          lambda t=tid: self._tank.set_pump(t, PumpAction.FILL)).pack(side=tk.LEFT, padx=2)
+                          lambda t=tid: self._async_set_pump(t, PumpAction.FILL)).pack(side=tk.LEFT, padx=2)
             ControlButton(f, "停", COLORS["stop"], 45, 30,
-                          lambda t=tid: self._tank.set_pump(t, PumpAction.STOP)).pack(side=tk.LEFT, padx=2)
+                          lambda t=tid: self._async_set_pump(t, PumpAction.STOP)).pack(side=tk.LEFT, padx=2)
 
     def _build_settings_panel(self, parent):
         card = self._card(parent, "参数配置")
@@ -643,6 +672,8 @@ class MainWindow(tk.Tk):
         self._imu_addr_var = tk.StringVar(value=str(self._config.imu.address))
         tk.Entry(imu_frame, textvariable=self._imu_addr_var, width=4,
                  font=("Consolas", 12), justify=tk.CENTER).pack(side=tk.LEFT, padx=4)
+        tk.Label(imu_frame, text="(0x00)", bg=COLORS["card"], fg=COLORS["text_secondary"],
+                 font=("Consolas", 10)).pack(side=tk.LEFT)
 
         btn_frame = tk.Frame(parent, bg=COLORS["card"])
         btn_frame.pack(fill=tk.X, padx=8, pady=8)
@@ -689,6 +720,7 @@ class MainWindow(tk.Tk):
         self._pause_btn.pack(side=tk.LEFT, padx=4)
 
         self._client.set_log_callback(self._on_modbus_log)
+        self._imu.set_log_callback(self._on_modbus_log)
         self._log_max_lines = 500
 
         gui_handler = GUILogHandler(self._on_modbus_log)
@@ -696,7 +728,10 @@ class MainWindow(tk.Tk):
         logging.getLogger().addHandler(gui_handler)
 
     def _on_modbus_log(self, direction: str, message: str):
-        self.after(0, self._append_log, direction, message)
+        try:
+            self.after(0, self._append_log, direction, message)
+        except Exception:
+            pass
 
     def _append_log(self, direction: str, message: str):
         import datetime
@@ -776,12 +811,51 @@ class MainWindow(tk.Tk):
     def _on_key_action(self, key: str):
         if not self._connected and key not in (" ",):
             return
-        if key in ("w", "a", "s", "d", "q", "z", " "):
-            self._tank.apply_keyboard_action(key)
+        if key == " ":
+            # 紧急停止：停止自动稳定 + 所有泵停止
+            if self._auto_stable:
+                self._auto_stable = False
+                self._stop_auto_stable()
+                self._auto_btn.update_appearance(text="自动稳定: 关", color=COLORS["accent"])
+            # 后台线程发送停止命令
+            def _do_emergency():
+                try:
+                    self._tank.emergency_stop()
+                except Exception as e:
+                    logger.error(f"紧急停止异常: {e}")
+                    self.after(0, self._append_log, "ERR", f"紧急停止异常: {e}")
+            threading.Thread(target=_do_emergency, daemon=True).start()
+            self._update_tank_display()
+            self.focus_set()
+        elif key in ("q", "z"):
+            # Q/Z 上浮下潜：自动稳定开启时也允许（后台线程发送）
+            def _do_qz():
+                try:
+                    self._tank.apply_keyboard_action(key)
+                except Exception as e:
+                    logger.error(f"键盘控制异常: {e}")
+                    self.after(0, self._append_log, "ERR", f"键盘控制异常: {e}")
+            threading.Thread(target=_do_qz, daemon=True).start()
+            self._update_tank_display()
+            self.focus_set()
+        elif key in ("w", "a", "s", "d"):
+            # WASD 姿态控制：自动稳定开启时禁用
+            if self._auto_stable:
+                self._append_log("WARN", "自动稳定模式下WASD已禁用，仅支持Q/Z/Space")
+                return
+            def _do_wasd():
+                try:
+                    self._tank.apply_keyboard_action(key)
+                except Exception as e:
+                    logger.error(f"键盘控制异常: {e}")
+                    self.after(0, self._append_log, "ERR", f"键盘控制异常: {e}")
+            threading.Thread(target=_do_wasd, daemon=True).start()
             self._update_tank_display()
             self.focus_set()
 
     def _toggle_connection(self):
+        if self._disconnecting:
+            return
         if self._connected:
             self._disconnect()
         else:
@@ -794,17 +868,52 @@ class MainWindow(tk.Tk):
 
         if self._client.connect():
             self._connected = True
-            self._imu.start_polling()
             self._status_label.config(text="● 已连接", fg=COLORS["success"])
             self._connect_btn.update_appearance(text="断开", color=COLORS["danger"])
+            self._append_log("INFO", f"串口已连接: {self._config.serial.port} @ {self._config.serial.baudrate}")
+
+            # 启动IMU轮询（2秒周期，仅读取数据不控制）
+            self._start_imu_polling()
+
+            # 测试发送：用send_control发送停止指令到地址1，验证串口输出
+            def _test_send():
+                try:
+                    ok = self._client.send_control(1, 0x00)
+                    if ok:
+                        self.after(0, self._append_log, "INFO", "测试发送Addr1停止指令成功")
+                    else:
+                        self.after(0, self._append_log, "ERR", "测试发送Addr1停止指令失败，请检查串口")
+                except Exception as e:
+                    self.after(0, self._append_log, "ERR", f"测试发送异常: {e}")
+
+            threading.Thread(target=_test_send, daemon=True).start()
         else:
             self._status_label.config(text="● 连接失败", fg=COLORS["danger"])
+            self._append_log("ERR", f"无法打开串口 {self._config.serial.port}")
 
     def _disconnect(self):
-        self._imu.stop_polling()
-        self._tank.stop_all()
-        self._client.disconnect()
+        if not self._connected or self._disconnecting:
+            return
+        self._disconnecting = True
         self._connected = False
+        self._status_label.config(text="● 断开中...", fg=COLORS["warning"])
+        self._connect_btn.update_appearance(text="断开中...", color=COLORS["warning"])
+
+        def _do_disconnect():
+            try:
+                # 先停止所有后台线程
+                self._auto_running = False
+                self._imu_running = False
+                # 直接关闭串口，不发stop命令（避免总线锁死导致卡住）
+                self._client.disconnect()
+            except Exception as e:
+                logger.error(f"断开连接异常: {e}")
+            self.after(0, self._on_disconnect_done)
+
+        threading.Thread(target=_do_disconnect, daemon=True).start()
+
+    def _on_disconnect_done(self):
+        self._disconnecting = False
         self._status_label.config(text="● 未连接", fg=COLORS["danger"])
         self._connect_btn.update_appearance(text="连接", color=COLORS["accent"])
 
@@ -812,10 +921,105 @@ class MainWindow(tk.Tk):
         self._auto_stable = not self._auto_stable
         if self._auto_stable:
             self._attitude.enable()
+            if self._connected:
+                self._start_auto_stable()
             self._auto_btn.update_appearance(text="自动稳定: 开", color=COLORS["success"])
         else:
             self._attitude.disable()
+            self._stop_auto_stable()
             self._auto_btn.update_appearance(text="自动稳定: 关", color=COLORS["accent"])
+
+    def _start_auto_stable(self):
+        """启动自动稳定线程：单线程顺序执行IMU读取→PID计算→控制发送"""
+        if self._auto_running:
+            return
+        # 检查IMU数据是否可用
+        if self._imu.last_update <= 0:
+            self._append_log("WARN", "IMU数据尚未获取，自动稳定可能无法正常工作")
+        self._auto_running = True
+        self._auto_thread = threading.Thread(target=self._auto_stable_loop, daemon=True)
+        self._auto_thread.start()
+        self._append_log("INFO", "自动稳定已启用（单线程总线访问）")
+
+    def _stop_auto_stable(self):
+        """停止自动稳定线程"""
+        self._auto_running = False
+        self._auto_thread = None
+        self._append_log("INFO", "自动稳定已禁用")
+
+    def _start_imu_polling(self):
+        """启动IMU轮询线程：仅读取数据更新GUI，不发送控制命令
+        2秒周期，与自动稳定互不干扰（自动稳定开启时此线程暂停IMU读取）
+        """
+        if self._imu_running:
+            return
+        self._imu_running = True
+        self._imu_thread = threading.Thread(target=self._imu_poll_loop, daemon=True)
+        self._imu_thread.start()
+        self._append_log("INFO", "IMU轮询已启动(2s周期)")
+
+    def _stop_imu_polling(self):
+        """停止IMU轮询线程"""
+        self._imu_running = False
+        self._imu_thread = None
+
+    def _imu_poll_loop(self):
+        """IMU轮询循环：仅读取数据，不控制
+        自动稳定开启时跳过读取（由auto_stable_loop负责）
+        """
+        while self._imu_running and self._connected:
+            # 自动稳定开启时，由auto_stable_loop负责IMU读取，此处跳过
+            if self._auto_running:
+                time.sleep(0.5)
+                continue
+            try:
+                self._imu.read_once()
+            except Exception as e:
+                self.after(0, self._append_log, "ERR", f"IMU读取失败: {e}")
+            # 2秒周期
+            for _ in range(50):  # 50 × 10ms = 500ms
+                if not self._imu_running or not self._connected:
+                    break
+                time.sleep(0.01)
+
+    def _auto_stable_loop(self):
+        """自动稳定主循环（在后台线程运行）
+        单线程顺序执行：IMU读取 → PID计算 → 控制发送
+        所有总线访问在此线程内顺序完成，无锁争用
+        """
+        imu_errors = 0
+        loop_count = 0
+        while self._auto_running and self._connected:
+            loop_count += 1
+            try:
+                self._imu.read_once()
+                imu_errors = 0
+            except Exception as e:
+                imu_errors += 1
+                if imu_errors <= 3 or imu_errors % 20 == 0:
+                    self.after(0, self._append_log, "ERR", f"IMU读取失败: {e}")
+
+            # 2. PID计算
+            pitch_out, roll_out = self._attitude.compute()
+
+            # 每5个循环输出一次PID状态日志，避免刷屏
+            if loop_count % 5 == 0:
+                pitch, roll, _ = self._imu.get_angles()
+                self.after(0, self._append_log, "LOG",
+                           f"PID: P={pitch:+.1f}° R={roll:+.1f}° → "
+                           f"out=({pitch_out:+.3f}, {roll_out:+.3f})")
+
+            # 3. 发送控制帧（send_control内部获取总线锁，send-and-read）
+            self._tank.apply_attitude_output(pitch_out, roll_out)
+
+            # 4. 更新GUI显示（通过after回到主线程）
+            self.after(0, self._update_tank_display)
+
+            # 5. 等待下一周期（分段sleep，便于快速响应停止）
+            for _ in range(50):  # 50 × 10ms = 500ms  # 200 × 10ms = 2000ms，水下网箱姿态变化慢，留足总线控制时间
+                if not self._auto_running or not self._connected:
+                    break
+                time.sleep(0.01)
 
     def _apply_pid(self):
         try:
@@ -848,20 +1052,37 @@ class MainWindow(tk.Tk):
         except ValueError:
             logger.error("地址格式错误")
 
+    def _async_set_pump(self, tank_id, action):
+        """水泵控制（后台线程发送，避免主线程等锁卡GUI）"""
+        if not self._connected:
+            return
+        if self._auto_stable:
+            self._append_log("WARN", "自动稳定模式下手动控制已禁用")
+            return
+        threading.Thread(target=self._do_set_pump, args=(tank_id, action), daemon=True).start()
+
+    def _do_set_pump(self, tank_id, action):
+        """在后台线程执行水泵控制"""
+        try:
+            self._tank.set_pump(tank_id, action)
+        except Exception as e:
+            logger.error(f"水泵控制异常: {e}")
+            self.after(0, self._append_log, "ERR", f"水泵控制异常: {e}")
+        self.after(0, self._update_tank_display)
+
     def _schedule_update(self):
         self._update_loop()
 
     def _update_loop(self):
-        if self._auto_stable and self._connected:
-            pitch_out, roll_out = self._attitude.compute()
-            self._tank.apply_attitude_output(pitch_out, roll_out)
-
+        # 仅更新GUI显示，不发送任何总线命令
+        # 自动稳定的IMU读取和控制发送在_auto_stable_loop中完成
         if self._connected:
-            pitch, roll, yaw = self._imu.get_angles()
-            self._attitude_indicator.update_angles(pitch, roll, yaw)
+            pitch, roll, _ = self._imu.get_angles()
+            acc_x, acc_y, acc_z = self._imu.get_accel()
+            self._attitude_indicator.update_angles(pitch, roll, acc_z)
             self._pitch_value.config(text=f"{pitch:+.2f}°")
             self._roll_value.config(text=f"{roll:+.2f}°")
-            self._yaw_value.config(text=f"{yaw:+.2f}°")
+            self._accz_value.config(text=f"{acc_z:+.4f}g")
 
         self._update_tank_display()
 
@@ -874,6 +1095,9 @@ class MainWindow(tk.Tk):
     def destroy(self):
         if self._update_timer:
             self.after_cancel(self._update_timer)
+        self._auto_running = False
+        self._imu_running = False
         if self._connected:
-            self._disconnect()
+            self._connected = False
+            self._client.disconnect()
         super().destroy()
