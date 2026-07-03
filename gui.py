@@ -38,21 +38,31 @@ class GUILogHandler(logging.Handler):
             pass
 
 COLORS = {
-    "bg": "#FFFFFF",
-    "card": "#F5F7FA",
-    "border": "#E0E6ED",
-    "accent": "#0066FF",
-    "accent_light": "#E8F0FE",
-    "danger": "#FF3B30",
-    "success": "#34C759",
-    "warning": "#FF9500",
-    "text": "#1C1C1E",
-    "text_secondary": "#8E8E93",
-    "drain": "#FF6B6B",
-    "fill": "#4ECDC4",
-    "stop": "#C7C7CC",
-    "pitch_color": "#5856D6",
-    "roll_color": "#FF9500",
+    "bg": "#0A0E1A",
+    "bg_gradient": "#0D1B2A",
+    "card": "#111827",
+    "card_light": "#1A2332",
+    "border": "#1E3A5F",
+    "border_glow": "#00D4FF",
+    "accent": "#00D4FF",
+    "accent_light": "#0A2A3F",
+    "accent_dim": "#005577",
+    "danger": "#FF3B5C",
+    "success": "#00FF88",
+    "warning": "#FFB800",
+    "text": "#E0F0FF",
+    "text_secondary": "#5A7A9A",
+    "text_dim": "#3A5A7A",
+    "drain": "#FF3B5C",
+    "fill": "#00FF88",
+    "stop": "#3A4A5A",
+    "pitch_color": "#00AAFF",
+    "roll_color": "#FFB800",
+    "glow_cyan": "#00D4FF",
+    "glow_blue": "#0066FF",
+    "panel_bg": "#0F1923",
+    "entry_bg": "#0D1520",
+    "separator": "#1A2A3A",
 }
 
 
@@ -86,6 +96,12 @@ class AttitudeIndicator(tk.Canvas):
         self.delete("all")
         cx, cy, r = self._cx, self._cy, self._r
 
+        # 外圈发光效果
+        self.create_oval(cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4,
+                         fill="", outline=COLORS["border_glow"], width=1)
+        self.create_oval(cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1,
+                         fill="", outline=COLORS["accent_dim"], width=1)
+        # 主圆
         self.create_oval(cx - r, cy - r, cx + r, cy + r,
                          fill=COLORS["card"], outline=COLORS["border"], width=2)
 
@@ -102,7 +118,9 @@ class AttitudeIndicator(tk.Canvas):
         x2 = cx + math.cos(roll_rad) * half_len + dx
         y2 = cy + math.sin(roll_rad) * half_len + dy
 
-        self.create_line(x1, y1, x2, y2, fill=COLORS["accent"], width=3)
+        # 地平线发光
+        self.create_line(x1, y1, x2, y2, fill=COLORS["accent_dim"], width=5)
+        self.create_line(x1, y1, x2, y2, fill=COLORS["accent"], width=2)
 
         for angle in [-30, -20, -10, 0, 10, 20, 30]:
             offset = angle * (r / 45.0)
@@ -112,14 +130,16 @@ class AttitudeIndicator(tk.Canvas):
                 half_w = math.sqrt(r ** 2 - (ly - cy) ** 2) * 0.3
                 lx1 = cx - half_w
                 lx2 = cx + half_w
-                self.create_line(lx1, ly, lx2, ly, fill=COLORS["text_secondary"], width=1, dash=(3, 3))
+                self.create_line(lx1, ly, lx2, ly, fill=COLORS["text_dim"], width=1, dash=(3, 3))
                 self.create_text(lx1 - 15, ly, text=f"{-angle}", fill=COLORS["text_secondary"],
-                                 font=("Consolas", 7))
+                                 font=("微软雅黑", 7))
 
-        self.create_line(cx - 15, cy, cx + 15, cy, fill=COLORS["danger"], width=3)
-        self.create_line(cx, cy - 15, cx, cy + 15, fill=COLORS["danger"], width=3)
+        # 中心十字准星
+        self.create_line(cx - 15, cy, cx + 15, cy, fill=COLORS["danger"], width=2)
+        self.create_line(cx, cy - 15, cx, cy + 15, fill=COLORS["danger"], width=2)
         self.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill=COLORS["danger"], outline="")
 
+        # 外圈刻度点
         marker_r = r + 15
         for angle_deg in range(0, 360, 30):
             angle_rad = math.radians(angle_deg - 90)
@@ -128,8 +148,9 @@ class AttitudeIndicator(tk.Canvas):
             if angle_deg % 90 == 0:
                 self.create_oval(x - 3, y - 3, x + 3, y + 3, fill=COLORS["accent"], outline="")
             else:
-                self.create_oval(x - 1.5, y - 1.5, x + 1.5, y + 1.5, fill=COLORS["text_secondary"], outline="")
+                self.create_oval(x - 1.5, y - 1.5, x + 1.5, y + 1.5, fill=COLORS["text_dim"], outline="")
 
+        # 横滚角三角标记
         roll_marker_angle = math.radians(self._roll - 90)
         rm_x = cx + math.cos(roll_marker_angle) * (r + 8)
         rm_y = cy + math.sin(roll_marker_angle) * (r + 8)
@@ -143,11 +164,11 @@ class AttitudeIndicator(tk.Canvas):
         )
 
         self.create_text(cx, cy - r - 15, text=f"PITCH {self._pitch:+.1f}°",
-                         fill=COLORS["pitch_color"], font=("Consolas", 11, "bold"))
+                         fill=COLORS["pitch_color"], font=("微软雅黑", 11, "bold"))
         self.create_text(cx, cy + r + 15, text=f"ROLL {self._roll:+.1f}°",
-                         fill=COLORS["roll_color"], font=("Consolas", 11, "bold"))
+                         fill=COLORS["roll_color"], font=("微软雅黑", 11, "bold"))
         self.create_text(cx + r + 5, cy - r + 5, text=f"ACC-Z {self._yaw:+.3f}g",
-                         fill=COLORS["text_secondary"], font=("Consolas", 9), anchor="ne")
+                         fill=COLORS["text_secondary"], font=("微软雅黑", 9), anchor="ne")
 
 
 class TankVisualWidget(tk.Canvas):
@@ -180,11 +201,11 @@ class TankVisualWidget(tk.Canvas):
         water_h = tank_h * self._water_level
         water_y = y2 - water_h
         if self._state == PumpAction.DRAIN:
-            water_color = "#FFE0E0"
+            water_color = "#2A1520"
         elif self._state == PumpAction.FILL:
-            water_color = "#D0F0ED"
+            water_color = "#0A2A20"
         else:
-            water_color = "#E8F0FE"
+            water_color = COLORS["card_light"]
 
         if water_h > 0:
             self.create_rectangle(x1 + 2, water_y, x2 - 2, y2 - 2,
@@ -203,9 +224,9 @@ class TankVisualWidget(tk.Canvas):
         self.create_oval(x2 - 18, y1 + 4, x2 - 4, y1 + 18,
                          fill=indicator_color, outline="")
         self.create_text((x1 + x2) / 2, y2 + 12, text=f"{self._name}",
-                         fill=COLORS["text"], font=("Microsoft YaHei", 9, "bold"))
+                         fill=COLORS["text"], font=("微软雅黑", 9, "bold"))
         self.create_text((x1 + x2) / 2, (y1 + y2) / 2, text=label,
-                         fill=indicator_color, font=("Microsoft YaHei", 9, "bold"))
+                         fill=indicator_color, font=("微软雅黑", 9, "bold"))
 
 
 class CageTopView(tk.Canvas):
@@ -223,10 +244,10 @@ class CageTopView(tk.Canvas):
     def _draw_tank(self, cx, cy, w, h, name, state, is_center=False):
         if state == PumpAction.DRAIN:
             color = COLORS["drain"]
-            fill = "#FFE0E0"
+            fill = "#2A1520"
         elif state == PumpAction.FILL:
             color = COLORS["fill"]
-            fill = "#D0F0ED"
+            fill = "#0A2A20"
         else:
             color = COLORS["border"]
             fill = COLORS["card"]
@@ -240,10 +261,10 @@ class CageTopView(tk.Canvas):
                                   fill=fill, outline=color, width=2)
 
         self.create_text(cx, cy - 6, text=name, fill=COLORS["text"],
-                         font=("Microsoft YaHei", 9, "bold"))
+                         font=("微软雅黑", 9, "bold"))
         action_text = {PumpAction.STOP: "停", PumpAction.DRAIN: "排", PumpAction.FILL: "注"}
         self.create_text(cx, cy + 10, text=action_text.get(state, "停"),
-                         fill=color, font=("Microsoft YaHei", 8))
+                         fill=color, font=("微软雅黑", 8))
 
     def redraw(self):
         self.delete("all")
@@ -263,15 +284,15 @@ class CageTopView(tk.Canvas):
         self._draw_tank(cx - 45 - gap, cy, rect_h, rect_w, "西", self._states[TankId.WEST])
 
         self.create_text(cx, 10, text="顶视图", fill=COLORS["text_secondary"],
-                         font=("Microsoft YaHei", 9))
+                         font=("微软雅黑", 9))
         self.create_text(cx + 55, cy - 55, text="N", fill=COLORS["accent"],
-                         font=("Consolas", 11, "bold"))
+                         font=("微软雅黑", 11, "bold"))
         self.create_text(cx + 55, cy + 55, text="S", fill=COLORS["text_secondary"],
-                         font=("Consolas", 11))
+                         font=("微软雅黑", 11))
         self.create_text(cx + 65, cy, text="E", fill=COLORS["text_secondary"],
-                         font=("Consolas", 11))
+                         font=("微软雅黑", 11))
         self.create_text(cx - 65, cy, text="W", fill=COLORS["text_secondary"],
-                         font=("Consolas", 11))
+                         font=("微软雅黑", 11))
 
 
 class ControlButton(tk.Frame):
@@ -287,9 +308,9 @@ class ControlButton(tk.Frame):
         self._pressed = False
         self._hover = False
         self._btn = tk.Label(self, text=text, bg=COLORS["card"], fg=color,
-                             font=("Microsoft YaHei", 12, "bold"),
+                             font=("微软雅黑", 12, "bold"),
                              width=max(2, width // 10), height=max(1, height // 22),
-                             relief=tk.RIDGE, borderwidth=2, cursor="hand2")
+                             relief=tk.FLAT, borderwidth=0, cursor="hand2")
         self._btn.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
         self._btn.bind("<ButtonPress-1>", self._on_press)
         self._btn.bind("<ButtonRelease-1>", self._on_release)
@@ -302,26 +323,26 @@ class ControlButton(tk.Frame):
 
     def _on_press(self, e):
         self._pressed = True
-        self._btn.config(bg=self._color, fg="#FFFFFF", relief=tk.SUNKEN, borderwidth=2)
+        self._btn.config(bg=self._color, fg="#FFFFFF", relief=tk.FLAT, borderwidth=0)
 
     def _on_release(self, e):
         self._pressed = False
         if self._hover:
-            self._btn.config(bg=COLORS["accent_light"], fg=self._color, relief=tk.RIDGE, borderwidth=2)
+            self._btn.config(bg=COLORS["accent_light"], fg=self._color, relief=tk.FLAT, borderwidth=0)
         else:
-            self._btn.config(bg=COLORS["card"], fg=self._color, relief=tk.RIDGE, borderwidth=2)
+            self._btn.config(bg=COLORS["card"], fg=self._color, relief=tk.FLAT, borderwidth=0)
         if self._callback:
             self._callback()
 
     def _on_enter(self, e):
         self._hover = True
         if not self._pressed:
-            self._btn.config(bg=COLORS["accent_light"], fg=self._color, relief=tk.RIDGE, borderwidth=2)
+            self._btn.config(bg=COLORS["accent_light"], fg=self._color, relief=tk.FLAT, borderwidth=0)
 
     def _on_leave(self, e):
         self._hover = False
         self._pressed = False
-        self._btn.config(bg=COLORS["card"], fg=self._color, relief=tk.RIDGE, borderwidth=2)
+        self._btn.config(bg=COLORS["card"], fg=self._color, relief=tk.FLAT, borderwidth=0)
 
     def update_appearance(self, text=None, color=None):
         if text is not None:
@@ -334,11 +355,11 @@ class ControlButton(tk.Frame):
 
     def flash_press(self):
         self._pressed = True
-        self._btn.config(bg=self._color, fg="#FFFFFF", relief=tk.SUNKEN, borderwidth=2)
+        self._btn.config(bg=self._color, fg="#FFFFFF", relief=tk.FLAT, borderwidth=0)
 
     def flash_release(self):
         self._pressed = False
-        self._btn.config(bg=COLORS["card"], fg=self._color, relief=tk.RIDGE, borderwidth=2)
+        self._btn.config(bg=COLORS["card"], fg=self._color, relief=tk.FLAT, borderwidth=0)
 
 
 class MainWindow(tk.Tk):
@@ -358,10 +379,14 @@ class MainWindow(tk.Tk):
         self._imu_thread = None
         self._key_states = {}
 
-        self.title("升降网箱模型控制系统 v1.0")
-        self.geometry("1280x720")
-        self.minsize(1024, 600)
+        self.title("升降网箱升降控制系统")
+        self.geometry("1600x900")
+        self.minsize(1280, 720)
         self.configure(bg=COLORS["bg"])
+        self.state("zoomed")  # Windows最大化
+
+        # 配置ttk深色主题样式
+        self._setup_ttk_styles()
 
         self._build_ui()
         self._bind_keys()
@@ -369,44 +394,157 @@ class MainWindow(tk.Tk):
         self._update_timer = None
         self._schedule_update()
 
+    def _setup_ttk_styles(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+
+        # Combobox样式
+        style.configure("TCombobox",
+                         fieldbackground=COLORS["entry_bg"],
+                         background=COLORS["card"],
+                         foreground=COLORS["text"],
+                         arrowcolor=COLORS["accent"],
+                         borderwidth=1,
+                         relief=tk.FLAT)
+        style.map("TCombobox",
+                   fieldbackground=[("readonly", COLORS["entry_bg"])],
+                   selectbackground=[("readonly", COLORS["accent_light"])],
+                   selectforeground=[("readonly", COLORS["text"])])
+
+        # Notebook（选项卡）样式
+        style.configure("TNotebook",
+                         background=COLORS["card"],
+                         borderwidth=0)
+        style.configure("TNotebook.Tab",
+                         background=COLORS["card_light"],
+                         foreground=COLORS["text_secondary"],
+                         padding=[12, 4],
+                         font=("微软雅黑", 10))
+        style.map("TNotebook.Tab",
+                   background=[("selected", COLORS["card"])],
+                   foreground=[("selected", COLORS["accent"])],
+                   expand=[("selected", [0, 0, 0, 2])])
+
     def _build_ui(self):
         main_frame = tk.Frame(self, bg=COLORS["bg"])
-        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
-        top_frame = tk.Frame(main_frame, bg=COLORS["bg"])
-        top_frame.pack(fill=tk.X, pady=(0, 6))
+        # === 顶部标题栏 ===
+        self._build_title_bar(main_frame)
 
-        self._build_connection_panel(top_frame)
+        # === 连接管理栏 ===
+        self._build_connection_panel(main_frame)
 
-        content_frame = tk.Frame(main_frame, bg=COLORS["bg"])
-        content_frame.pack(fill=tk.BOTH, expand=True)
+        # === 主体区域（grid布局：右面板跨行到底部） ===
+        body_frame = tk.Frame(main_frame, bg=COLORS["bg"])
+        body_frame.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+        body_frame.columnconfigure(0, minsize=360, weight=0)
+        body_frame.columnconfigure(1, weight=1)
+        body_frame.columnconfigure(2, minsize=400, weight=0)
+        body_frame.rowconfigure(0, weight=1)
+        body_frame.rowconfigure(1, weight=0)
 
-        left_frame = tk.Frame(content_frame, bg=COLORS["bg"])
-        left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
-
+        # 左面板：姿态监控
+        left_frame = tk.Frame(body_frame, bg=COLORS["bg"], width=360)
+        left_frame.grid(row=0, column=0, rowspan=1, sticky="nsew", padx=(0, 6))
+        left_frame.pack_propagate(False)
         self._build_attitude_panel(left_frame)
-        self._build_tank_panel(left_frame)
 
-        right_frame = tk.Frame(content_frame, bg=COLORS["bg"], width=420)
-        right_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+        # 中央：3D模型视图
+        center_frame = tk.Frame(body_frame, bg=COLORS["bg"])
+        center_frame.grid(row=0, column=1, sticky="nsew", padx=6)
+        self._build_3d_view(center_frame)
+
+        # 右面板：键盘控制 + 顶视图 + 压载舱控制（跨两行，延伸到日志底部）
+        right_frame = tk.Frame(body_frame, bg=COLORS["bg"], width=400)
+        right_frame.grid(row=0, column=2, rowspan=2, sticky="nsew", padx=(6, 0))
         right_frame.pack_propagate(False)
-
         self._build_control_panel(right_frame)
-        self._build_settings_panel(right_frame)
+        self._build_cage_view(right_frame)
+        self._build_tank_buttons(right_frame)
 
-        self._build_log_panel(main_frame)
+        # 日志面板（左+中下方，右边缘和3D视图右边缘对齐）
+        log_container = tk.Frame(body_frame, bg=COLORS["bg"])
+        log_container.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
+        self._build_log_panel(log_container)
 
-    def _card(self, parent, title=""):
+    def _build_title_bar(self, parent):
+        title_frame = tk.Frame(parent, bg=COLORS["card"], highlightbackground=COLORS["border_glow"],
+                               highlightthickness=2)
+        title_frame.pack(fill=tk.X, pady=(0, 6))
+
+        # 左侧装饰线
+        tk.Frame(title_frame, bg=COLORS["accent"], width=4, height=50).pack(side=tk.LEFT, padx=(12, 0), pady=10)
+
+        # 标题文字
+        tk.Label(title_frame, text="升降网箱升降控制系统",
+                 bg=COLORS["card"], fg=COLORS["accent"],
+                 font=("微软雅黑", 28, "bold")).pack(side=tk.LEFT, padx=16, pady=10)
+
+        # 副标题
+        tk.Label(title_frame, text="Cage Lifting Control System",
+                 bg=COLORS["card"], fg=COLORS["text_dim"],
+                 font=("微软雅黑", 12)).pack(side=tk.LEFT, padx=(0, 20), pady=10)
+
+        # 右侧状态指示
+        self._title_status = tk.Label(title_frame, text="● 离线",
+                                       bg=COLORS["card"], fg=COLORS["danger"],
+                                       font=("微软雅黑", 14, "bold"))
+        self._title_status.pack(side=tk.RIGHT, padx=20, pady=10)
+
+    def _build_3d_view(self, parent):
+        card = self._card(parent, "3D 姿态视图", fill_y=True)
+        container = tk.Frame(card, bg=COLORS["card"])
+        container.pack(fill=tk.BOTH, expand=True, padx=12, pady=4)
+
+        # 3D模型占位区域（正方形，后期替换为VTK/OpenGL控件）
+        self._3d_placeholder = tk.Canvas(container, bg=COLORS["entry_bg"],
+                                          highlightthickness=1,
+                                          highlightbackground=COLORS["border"])
+        self._3d_placeholder.pack(fill=tk.BOTH, expand=True, pady=4)
+
+        # 在占位区域绘制提示文字和网格
+        self._3d_placeholder.bind("<Configure>", self._on_3d_resize)
+
+    def _on_3d_resize(self, event):
+        canvas = self._3d_placeholder
+        canvas.delete("all")
+        w, h = event.width, event.height
+        cx, cy = w / 2, h / 2
+
+        # 绘制网格线
+        grid_spacing = 40
+        for x in range(0, w, grid_spacing):
+            canvas.create_line(x, 0, x, h, fill=COLORS["separator"], width=1)
+        for y in range(0, h, grid_spacing):
+            canvas.create_line(0, y, w, y, fill=COLORS["separator"], width=1)
+
+        # 绘制中心十字
+        canvas.create_line(cx - 30, cy, cx + 30, cy, fill=COLORS["accent_dim"], width=1)
+        canvas.create_line(cx, cy - 30, cx, cy + 30, fill=COLORS["accent_dim"], width=1)
+
+        # 绘制占位提示
+        canvas.create_text(cx, cy - 20, text="3D 姿态预览",
+                           fill=COLORS["text_secondary"], font=("微软雅黑", 16, "bold"))
+        canvas.create_text(cx, cy + 10, text="等待STL模型加载...",
+                           fill=COLORS["text_dim"], font=("微软雅黑", 11))
+        canvas.create_text(cx, cy + 35, text="将显示网箱在水中的实时姿态",
+                           fill=COLORS["text_dim"], font=("微软雅黑", 10))
+
+    def _card(self, parent, title="", fill_y=False):
         frame = tk.Frame(parent, bg=COLORS["card"], highlightbackground=COLORS["border"],
                          highlightthickness=1)
-        frame.pack(fill=tk.X, pady=(0, 6), ipady=4, ipadx=6)
+        if fill_y:
+            frame.pack(fill=tk.BOTH, expand=True, pady=(0, 6), ipady=4, ipadx=6)
+        else:
+            frame.pack(fill=tk.X, pady=(0, 6), ipady=4, ipadx=6)
 
         if title:
             header = tk.Frame(frame, bg=COLORS["card"])
             header.pack(fill=tk.X, padx=12, pady=(8, 4))
-            tk.Label(header, text=title, bg=COLORS["card"], fg=COLORS["text"],
-                     font=("Microsoft YaHei", 14, "bold")).pack(side=tk.LEFT)
-            tk.Frame(header, bg=COLORS["accent"], height=2).pack(side=tk.LEFT, fill=tk.X,
+            tk.Label(header, text=title, bg=COLORS["card"], fg=COLORS["accent"],
+                     font=("微软雅黑", 14, "bold")).pack(side=tk.LEFT)
+            tk.Frame(header, bg=COLORS["accent_dim"], height=1).pack(side=tk.LEFT, fill=tk.X,
                                                                    expand=True, padx=(8, 0), pady=6)
         return frame
 
@@ -420,7 +558,7 @@ class MainWindow(tk.Tk):
         self._parity_var = tk.StringVar(value=self._config.serial.parity)
 
         tk.Label(ctrl, text="串口:", bg=COLORS["card"], fg=COLORS["text"],
-                 font=("Microsoft YaHei", 12)).grid(row=0, column=0, padx=(0, 4))
+                 font=("微软雅黑", 12)).grid(row=0, column=0, padx=(0, 4))
 
         self._serial_entry = ttk.Combobox(ctrl, textvariable=self._serial_var, width=10,
                                            values=self._get_available_ports())
@@ -431,14 +569,14 @@ class MainWindow(tk.Tk):
         self._refresh_btn.grid(row=0, column=2, padx=(0, 8))
 
         tk.Label(ctrl, text="波特率:", bg=COLORS["card"], fg=COLORS["text"],
-                 font=("Microsoft YaHei", 12)).grid(row=0, column=3, padx=(0, 4))
+                 font=("微软雅黑", 12)).grid(row=0, column=3, padx=(0, 4))
 
         baud_entry = ttk.Combobox(ctrl, textvariable=self._baud_var, width=7,
                                    values=["9600", "19200", "38400", "115200"])
         baud_entry.grid(row=0, column=4, padx=(0, 12))
 
         tk.Label(ctrl, text="校验:", bg=COLORS["card"], fg=COLORS["text"],
-                 font=("Microsoft YaHei", 12)).grid(row=0, column=5, padx=(0, 4))
+                 font=("微软雅黑", 12)).grid(row=0, column=5, padx=(0, 4))
 
         parity_entry = ttk.Combobox(ctrl, textvariable=self._parity_var, width=4,
                                      values=["N", "E", "O"])
@@ -449,7 +587,7 @@ class MainWindow(tk.Tk):
         self._connect_btn.grid(row=0, column=7, padx=(8, 0))
 
         self._status_label = tk.Label(ctrl, text="● 未连接", bg=COLORS["card"],
-                                       fg=COLORS["danger"], font=("Microsoft YaHei", 12))
+                                       fg=COLORS["danger"], font=("微软雅黑", 12))
         self._status_label.grid(row=0, column=8, padx=(12, 0))
 
     def _get_available_ports(self) -> list:
@@ -467,57 +605,61 @@ class MainWindow(tk.Tk):
             self._serial_var.set(ports[0])
 
     def _build_attitude_panel(self, parent):
-        card = self._card(parent, "姿态监控")
+        card = self._card(parent, "姿态监控", fill_y=True)
         container = tk.Frame(card, bg=COLORS["card"])
-        container.pack(fill=tk.BOTH, expand=True, padx=12, pady=4)
+        container.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
 
-        self._attitude_indicator = AttitudeIndicator(container, size=300)
-        self._attitude_indicator.pack(side=tk.LEFT, padx=(0, 16), pady=4)
+        self._attitude_indicator = AttitudeIndicator(container, size=240)
+        self._attitude_indicator.pack(pady=4)
 
-        info_frame = tk.Frame(container, bg=COLORS["card"])
-        info_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        gauge_row = tk.Frame(info_frame, bg=COLORS["card"])
-        gauge_row.pack(fill=tk.X, pady=(8, 0))
+        gauge_row = tk.Frame(container, bg=COLORS["card"])
+        gauge_row.pack(fill=tk.X, pady=(4, 0))
 
         pitch_frame = tk.Frame(gauge_row, bg=COLORS["card"])
         pitch_frame.pack(side=tk.LEFT, expand=True, fill=tk.X)
         tk.Label(pitch_frame, text="PITCH", bg=COLORS["card"], fg=COLORS["pitch_color"],
-                 font=("Consolas", 22, "bold")).pack()
+                 font=("微软雅黑", 14, "bold")).pack()
         self._pitch_value = tk.Label(pitch_frame, text="+0.00°", bg=COLORS["card"],
                                       fg=COLORS["pitch_color"],
-                                      font=("Consolas", 28, "bold"))
+                                      font=("微软雅黑", 20, "bold"))
         self._pitch_value.pack()
 
         sep1 = tk.Frame(gauge_row, bg=COLORS["border"], width=1)
-        sep1.pack(side=tk.LEFT, fill=tk.Y, padx=6, pady=4)
+        sep1.pack(side=tk.LEFT, fill=tk.Y, padx=4, pady=4)
 
         roll_frame = tk.Frame(gauge_row, bg=COLORS["card"])
         roll_frame.pack(side=tk.LEFT, expand=True, fill=tk.X)
         tk.Label(roll_frame, text="ROLL", bg=COLORS["card"], fg=COLORS["roll_color"],
-                 font=("Consolas", 22, "bold")).pack()
+                 font=("微软雅黑", 14, "bold")).pack()
         self._roll_value = tk.Label(roll_frame, text="+0.00°", bg=COLORS["card"],
                                      fg=COLORS["roll_color"],
-                                     font=("Consolas", 28, "bold"))
+                                     font=("微软雅黑", 20, "bold"))
         self._roll_value.pack()
 
         sep2 = tk.Frame(gauge_row, bg=COLORS["border"], width=1)
-        sep2.pack(side=tk.LEFT, fill=tk.Y, padx=6, pady=4)
+        sep2.pack(side=tk.LEFT, fill=tk.Y, padx=4, pady=4)
 
         yaw_frame = tk.Frame(gauge_row, bg=COLORS["card"])
         yaw_frame.pack(side=tk.LEFT, expand=True, fill=tk.X)
-        tk.Label(yaw_frame, text="ACC-Z", bg=COLORS["card"], fg="#BF5AF2",
-                 font=("Consolas", 22, "bold")).pack()
+        tk.Label(yaw_frame, text="ACC-Z", bg=COLORS["card"], fg=COLORS["glow_cyan"],
+                 font=("微软雅黑", 14, "bold")).pack()
         self._accz_value = tk.Label(yaw_frame, text="+0.0000g", bg=COLORS["card"],
-                                    fg="#BF5AF2",
-                                    font=("Consolas", 28, "bold"))
+                                    fg=COLORS["glow_cyan"],
+                                    font=("微软雅黑", 18, "bold"))
         self._accz_value.pack()
 
-        auto_frame = tk.Frame(info_frame, bg=COLORS["card"])
-        auto_frame.pack(pady=(28, 4))
-        self._auto_btn = ControlButton(auto_frame, "自动稳定: 关", COLORS["accent"], 180, 50,
+        auto_frame = tk.Frame(container, bg=COLORS["card"])
+        auto_frame.pack(pady=(12, 4))
+        self._auto_btn = ControlButton(auto_frame, "自动稳定: 关", COLORS["accent"], 200, 46,
                                         callback=self._toggle_auto)
         self._auto_btn.pack()
+
+        # 参数配置按钮（40px间距）
+        params_frame = tk.Frame(container, bg=COLORS["card"])
+        params_frame.pack(pady=(40, 4))
+        self._params_btn = ControlButton(params_frame, "参数配置", COLORS["roll_color"], 200, 46,
+                                          callback=self._show_settings_dialog)
+        self._params_btn.pack()
 
     def _build_control_panel(self, parent):
         card = self._card(parent, "键盘控制 (W/A/S/D/Q/Z/空格)")
@@ -563,48 +705,69 @@ class MainWindow(tk.Tk):
                       lambda: self._on_key_action(" "))
         self._key_buttons["space"].pack(side=tk.LEFT, padx=4)
 
-    def _build_tank_panel(self, parent):
+    def _build_cage_view(self, parent):
         card = self._card(parent, "压载舱状态")
         container = tk.Frame(card, bg=COLORS["card"])
-        container.pack(fill=tk.X, padx=12, pady=4)
+        container.pack(fill=tk.X, padx=8, pady=4)
+        self._cage_top_view = CageTopView(container, size=190)
+        self._cage_top_view.pack()
 
-        left_part = tk.Frame(container, bg=COLORS["card"])
-        left_part.pack(side=tk.LEFT, padx=(16, 20), pady=4)
-
-        self._cage_top_view = CageTopView(left_part, size=220)
-        self._cage_top_view.pack(pady=4)
-
-        right_part = tk.Frame(container, bg=COLORS["card"])
-        right_part.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 16))
+    def _build_tank_buttons(self, parent):
+        card = self._card(parent, "压载舱控制", fill_y=True)
+        container = tk.Frame(card, bg=COLORS["card"])
+        container.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
 
         self._tank_buttons = {}
+        from tank_controller import TANK_NAMES
         for tid in TankId:
-            from tank_controller import TANK_NAMES
             name = TANK_NAMES[tid]
-            f = tk.Frame(right_part, bg=COLORS["card"])
-            f.pack(fill=tk.X, pady=3)
+            f = tk.Frame(container, bg=COLORS["card"])
+            f.pack(pady=2)
             tk.Label(f, text=f"{name}舱:", bg=COLORS["card"], fg=COLORS["text"],
-                     font=("Microsoft YaHei", 13, "bold"), width=5, anchor="e").pack(side=tk.LEFT)
-            ControlButton(f, "排水", COLORS["drain"], 60, 30,
+                     font=("微软雅黑", 10, "bold")).pack(side=tk.LEFT, padx=(0, 4))
+            ControlButton(f, "排水", COLORS["drain"], 60, 26,
                           lambda t=tid: self._async_set_pump(t, PumpAction.DRAIN)).pack(side=tk.LEFT, padx=2)
-            ControlButton(f, "注水", COLORS["fill"], 60, 30,
+            ControlButton(f, "注水", COLORS["fill"], 60, 26,
                           lambda t=tid: self._async_set_pump(t, PumpAction.FILL)).pack(side=tk.LEFT, padx=2)
-            ControlButton(f, "停", COLORS["stop"], 45, 30,
+            ControlButton(f, "停止", COLORS["stop"], 48, 26,
                           lambda t=tid: self._async_set_pump(t, PumpAction.STOP)).pack(side=tk.LEFT, padx=2)
 
-    def _build_settings_panel(self, parent):
-        card = self._card(parent, "参数配置")
+    def _show_settings_dialog(self):
+        dialog = tk.Toplevel(self)
+        dialog.title("参数配置")
+        dialog.configure(bg=COLORS["bg"])
+        dialog.geometry("520x580")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
 
-        notebook = ttk.Notebook(card)
-        notebook.pack(fill=tk.X, padx=8, pady=4)
+        # 标题
+        tk.Label(dialog, text="参数配置", bg=COLORS["bg"], fg=COLORS["accent"],
+                 font=("微软雅黑", 20, "bold")).pack(pady=(16, 8))
 
+        notebook = ttk.Notebook(dialog)
+        notebook.pack(fill=tk.BOTH, expand=True, padx=16, pady=8)
+
+        # PID选项卡
         pid_frame = tk.Frame(notebook, bg=COLORS["card"])
-        notebook.add(pid_frame, text="  PID  ")
+        notebook.add(pid_frame, text="  PID参数  ")
         self._build_pid_tab(pid_frame)
 
+        # 目标角度选项卡
+        target_frame = tk.Frame(notebook, bg=COLORS["card"])
+        notebook.add(target_frame, text="  目标角度  ")
+        self._build_target_tab(target_frame)
+
+        # 地址选项卡
         addr_frame = tk.Frame(notebook, bg=COLORS["card"])
-        notebook.add(addr_frame, text="  地址  ")
+        notebook.add(addr_frame, text="  设备地址  ")
         self._build_addr_tab(addr_frame)
+
+        # 关闭按钮
+        btn_frame = tk.Frame(dialog, bg=COLORS["bg"])
+        btn_frame.pack(pady=(8, 16))
+        ControlButton(btn_frame, "关闭", COLORS["accent"], 120, 40,
+                      dialog.destroy).pack()
 
     def _build_pid_tab(self, parent):
         axes = [("pitch", "俯仰轴"), ("roll", "横滚轴")]
@@ -612,71 +775,92 @@ class MainWindow(tk.Tk):
 
         for axis_key, axis_name in axes:
             frame = tk.LabelFrame(parent, text=axis_name, bg=COLORS["card"],
-                                   fg=COLORS["text"], font=("Microsoft YaHei", 11, "bold"))
+                                   fg=COLORS["accent"], font=("微软雅黑", 11, "bold"),
+                                   highlightbackground=COLORS["border"], highlightthickness=1)
             frame.pack(fill=tk.X, padx=8, pady=4, ipady=4)
 
             params = getattr(self._config.attitude, f"{axis_key}_pid")
             vars_dict = {}
             for i, (pname, pval) in enumerate([("Kp", params.kp), ("Ki", params.ki), ("Kd", params.kd)]):
-                tk.Label(frame, text=pname, bg=COLORS["card"], fg=COLORS["text"],
-                         font=("Consolas", 12)).grid(row=0, column=i * 2, padx=(8, 2))
+                tk.Label(frame, text=pname, bg=COLORS["card"], fg=COLORS["accent"],
+                         font=("微软雅黑", 12)).grid(row=0, column=i * 2, padx=(8, 2))
                 var = tk.StringVar(value=f"{pval}")
                 vars_dict[pname] = var
-                entry = tk.Entry(frame, textvariable=var, width=6, font=("Consolas", 12),
-                                 justify=tk.CENTER)
+                entry = tk.Entry(frame, textvariable=var, width=6, font=("微软雅黑", 12),
+                                 justify=tk.CENTER, bg=COLORS["entry_bg"], fg=COLORS["text"],
+                                 insertbackground=COLORS["text"], relief=tk.FLAT,
+                                 highlightbackground=COLORS["border"], highlightthickness=1)
                 entry.grid(row=0, column=i * 2 + 1, padx=(0, 8))
 
             self._pid_vars[axis_key] = vars_dict
 
         btn_frame = tk.Frame(parent, bg=COLORS["card"])
-        btn_frame.pack(fill=tk.X, padx=8, pady=4)
+        btn_frame.pack(fill=tk.X, padx=8, pady=8)
         ControlButton(btn_frame, "应用PID参数", COLORS["accent"], 130, 36,
                       self._apply_pid).pack(side=tk.LEFT)
 
+    def _build_target_tab(self, parent):
         target_frame = tk.Frame(parent, bg=COLORS["card"])
-        target_frame.pack(fill=tk.X, padx=8, pady=4)
+        target_frame.pack(fill=tk.X, padx=16, pady=16)
+
         tk.Label(target_frame, text="目标Pitch:", bg=COLORS["card"], fg=COLORS["text"],
-                 font=("Microsoft YaHei", 11)).pack(side=tk.LEFT)
+                 font=("微软雅黑", 12)).pack(anchor="w", pady=(0, 4))
         self._target_pitch_var = tk.StringVar(value="0.0")
-        tk.Entry(target_frame, textvariable=self._target_pitch_var, width=6,
-                 font=("Consolas", 12), justify=tk.CENTER).pack(side=tk.LEFT, padx=4)
+        tk.Entry(target_frame, textvariable=self._target_pitch_var, width=10,
+                 font=("微软雅黑", 14), justify=tk.CENTER,
+                 bg=COLORS["entry_bg"], fg=COLORS["text"],
+                 insertbackground=COLORS["text"], relief=tk.FLAT,
+                 highlightbackground=COLORS["border"], highlightthickness=1).pack(anchor="w", pady=(0, 12))
+
         tk.Label(target_frame, text="目标Roll:", bg=COLORS["card"], fg=COLORS["text"],
-                 font=("Microsoft YaHei", 11)).pack(side=tk.LEFT, padx=(8, 0))
+                 font=("微软雅黑", 12)).pack(anchor="w", pady=(0, 4))
         self._target_roll_var = tk.StringVar(value="0.0")
-        tk.Entry(target_frame, textvariable=self._target_roll_var, width=6,
-                 font=("Consolas", 12), justify=tk.CENTER).pack(side=tk.LEFT, padx=4)
-        ControlButton(target_frame, "应用", COLORS["accent"], 70, 30,
-                      self._apply_target).pack(side=tk.LEFT, padx=4)
+        tk.Entry(target_frame, textvariable=self._target_roll_var, width=10,
+                 font=("微软雅黑", 14), justify=tk.CENTER,
+                 bg=COLORS["entry_bg"], fg=COLORS["text"],
+                 insertbackground=COLORS["text"], relief=tk.FLAT,
+                 highlightbackground=COLORS["border"], highlightthickness=1).pack(anchor="w", pady=(0, 16))
+
+        ControlButton(target_frame, "应用目标角度", COLORS["accent"], 140, 36,
+                      self._apply_target).pack(anchor="w")
 
     def _build_addr_tab(self, parent):
         self._addr_vars = {}
         from tank_controller import TANK_NAMES
 
+        container = tk.Frame(parent, bg=COLORS["card"])
+        container.pack(fill=tk.X, padx=16, pady=12)
+
         for tid in TankId:
             name = TANK_NAMES[tid]
             dev = self._config.tanks[tid]
-            frame = tk.Frame(parent, bg=COLORS["card"])
-            frame.pack(fill=tk.X, padx=8, pady=2)
+            frame = tk.Frame(container, bg=COLORS["card"])
+            frame.pack(fill=tk.X, pady=3)
 
             tk.Label(frame, text=f"{name}舱:", bg=COLORS["card"], fg=COLORS["text"],
-                     font=("Microsoft YaHei", 11), width=5, anchor="e").pack(side=tk.LEFT)
+                     font=("微软雅黑", 12), width=5, anchor="e").pack(side=tk.LEFT)
             var = tk.StringVar(value=str(dev.address))
             self._addr_vars[tid] = var
-            tk.Entry(frame, textvariable=var, width=4, font=("Consolas", 12),
-                     justify=tk.CENTER).pack(side=tk.LEFT, padx=4)
+            tk.Entry(frame, textvariable=var, width=4, font=("微软雅黑", 12),
+                     justify=tk.CENTER, bg=COLORS["entry_bg"], fg=COLORS["text"],
+                     insertbackground=COLORS["text"], relief=tk.FLAT,
+                     highlightbackground=COLORS["border"], highlightthickness=1).pack(side=tk.LEFT, padx=4)
 
-        imu_frame = tk.Frame(parent, bg=COLORS["card"])
-        imu_frame.pack(fill=tk.X, padx=8, pady=2)
+        imu_frame = tk.Frame(container, bg=COLORS["card"])
+        imu_frame.pack(fill=tk.X, pady=3)
         tk.Label(imu_frame, text="IMU:", bg=COLORS["card"], fg=COLORS["text"],
-                 font=("Microsoft YaHei", 11), width=5, anchor="e").pack(side=tk.LEFT)
+                 font=("微软雅黑", 12), width=5, anchor="e").pack(side=tk.LEFT)
         self._imu_addr_var = tk.StringVar(value=str(self._config.imu.address))
         tk.Entry(imu_frame, textvariable=self._imu_addr_var, width=4,
-                 font=("Consolas", 12), justify=tk.CENTER).pack(side=tk.LEFT, padx=4)
+                 font=("微软雅黑", 12), justify=tk.CENTER,
+                 bg=COLORS["entry_bg"], fg=COLORS["text"],
+                 insertbackground=COLORS["text"], relief=tk.FLAT,
+                 highlightbackground=COLORS["border"], highlightthickness=1).pack(side=tk.LEFT, padx=4)
         tk.Label(imu_frame, text="(0x00)", bg=COLORS["card"], fg=COLORS["text_secondary"],
-                 font=("Consolas", 10)).pack(side=tk.LEFT)
+                 font=("微软雅黑", 10)).pack(side=tk.LEFT)
 
-        btn_frame = tk.Frame(parent, bg=COLORS["card"])
-        btn_frame.pack(fill=tk.X, padx=8, pady=8)
+        btn_frame = tk.Frame(container, bg=COLORS["card"])
+        btn_frame.pack(fill=tk.X, pady=(12, 0))
         ControlButton(btn_frame, "应用地址", COLORS["accent"], 100, 34,
                       self._apply_addresses).pack(side=tk.LEFT)
 
@@ -685,27 +869,27 @@ class MainWindow(tk.Tk):
         container = tk.Frame(card, bg=COLORS["card"])
         container.pack(fill=tk.X, padx=8, pady=4)
 
-        log_frame = tk.Frame(container, bg="#1E1E2E", height=120)
+        log_frame = tk.Frame(container, bg=COLORS["entry_bg"], height=80)
         log_frame.pack(fill=tk.X)
         log_frame.pack_propagate(False)
 
-        self._log_text = tk.Text(log_frame, bg="#1E1E2E", fg="#CDD6F4",
-                                  font=("Consolas", 9), height=5,
+        self._log_text = tk.Text(log_frame, bg=COLORS["entry_bg"], fg=COLORS["text"],
+                                  font=("微软雅黑", 9), height=3,
                                   relief=tk.FLAT, wrap=tk.WORD,
                                   state=tk.DISABLED, cursor="arrow",
-                                  insertbackground="#CDD6F4",
-                                  selectbackground="#45475A")
+                                  insertbackground=COLORS["text"],
+                                  selectbackground=COLORS["accent_light"])
         scrollbar = tk.Scrollbar(log_frame, command=self._log_text.yview,
-                                  bg="#1E1E2E", troughcolor="#1E1E2E")
+                                  bg=COLORS["entry_bg"], troughcolor=COLORS["entry_bg"])
         self._log_text.config(yscrollcommand=scrollbar.set)
 
-        self._log_text.tag_configure("TX", foreground="#A6E3A1")
-        self._log_text.tag_configure("RX", foreground="#89B4FA")
-        self._log_text.tag_configure("ERR", foreground="#F38BA8")
-        self._log_text.tag_configure("WARN", foreground="#FAB387")
-        self._log_text.tag_configure("LOG", foreground="#CDD6F4")
-        self._log_text.tag_configure("INFO", foreground="#F9E2AF")
-        self._log_text.tag_configure("TIME", foreground="#6C7086")
+        self._log_text.tag_configure("TX", foreground=COLORS["success"])
+        self._log_text.tag_configure("RX", foreground=COLORS["accent"])
+        self._log_text.tag_configure("ERR", foreground=COLORS["danger"])
+        self._log_text.tag_configure("WARN", foreground=COLORS["warning"])
+        self._log_text.tag_configure("LOG", foreground=COLORS["text"])
+        self._log_text.tag_configure("INFO", foreground=COLORS["roll_color"])
+        self._log_text.tag_configure("TIME", foreground=COLORS["text_dim"])
 
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self._log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -869,6 +1053,7 @@ class MainWindow(tk.Tk):
         if self._client.connect():
             self._connected = True
             self._status_label.config(text="● 已连接", fg=COLORS["success"])
+            self._title_status.config(text="● 在线", fg=COLORS["success"])
             self._connect_btn.update_appearance(text="断开", color=COLORS["danger"])
             self._append_log("INFO", f"串口已连接: {self._config.serial.port} @ {self._config.serial.baudrate}")
 
@@ -889,6 +1074,7 @@ class MainWindow(tk.Tk):
             threading.Thread(target=_test_send, daemon=True).start()
         else:
             self._status_label.config(text="● 连接失败", fg=COLORS["danger"])
+            self._title_status.config(text="● 离线", fg=COLORS["danger"])
             self._append_log("ERR", f"无法打开串口 {self._config.serial.port}")
 
     def _disconnect(self):
@@ -897,6 +1083,7 @@ class MainWindow(tk.Tk):
         self._disconnecting = True
         self._connected = False
         self._status_label.config(text="● 断开中...", fg=COLORS["warning"])
+        self._title_status.config(text="● 断开中...", fg=COLORS["warning"])
         self._connect_btn.update_appearance(text="断开中...", color=COLORS["warning"])
 
         def _do_disconnect():
@@ -915,6 +1102,7 @@ class MainWindow(tk.Tk):
     def _on_disconnect_done(self):
         self._disconnecting = False
         self._status_label.config(text="● 未连接", fg=COLORS["danger"])
+        self._title_status.config(text="● 离线", fg=COLORS["danger"])
         self._connect_btn.update_appearance(text="连接", color=COLORS["accent"])
 
     def _toggle_auto(self):
