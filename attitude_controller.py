@@ -104,12 +104,23 @@ class AttitudeController:
         pitch_error = self._config.target_pitch - pitch
         roll_error = self._config.target_roll - roll
 
-        if (abs(pitch_error) < self._config.angle_threshold and
-                abs(roll_error) < self._config.angle_threshold):
-            return 0.0, 0.0
+        # 角度误差在阈值内时，保持当前PID输出不变（不强制归零）
+        # 这样可以避免在阈值附近频繁切换泵状态
+        pitch_active = abs(pitch_error) >= self._config.angle_threshold
+        roll_active = abs(roll_error) >= self._config.angle_threshold
 
-        pitch_output = self._pitch_pid.update(pitch_error)
-        roll_output = self._roll_pid.update(roll_error)
+        if pitch_active:
+            pitch_output = self._pitch_pid.update(pitch_error)
+        else:
+            # 误差在阈值内，重置PID并输出0（停止泵）
+            self._pitch_pid.reset()
+            pitch_output = 0.0
+
+        if roll_active:
+            roll_output = self._roll_pid.update(roll_error)
+        else:
+            self._roll_pid.reset()
+            roll_output = 0.0
 
         return pitch_output, roll_output
 

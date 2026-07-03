@@ -80,13 +80,69 @@ class ModbusError(Exception):
     pass
 
 
+# 预计算所有IO控制帧：5个从站(1-5) × 4种数据(0x00-0x03) = 20条
+# 帧格式: 从站地址 + 0x0F + 0x0000 + 0x0002 + 0x01 + 数据字节 + CRC
+_CONTROL_FRAMES: dict = {}
+
+
+def _init_control_frames():
+    for addr in range(1, 6):
+        for data_byte in range(4):
+            func_code = 0x0F
+            start_addr = 0x0000
+            coil_count = 0x0002
+            byte_count = 0x01
+            frame_data = struct.pack(">HHB", start_addr, coil_count, byte_count) + bytes([data_byte])
+            frame = _build_frame(addr, func_code, frame_data)
+            _CONTROL_FRAMES[(addr, data_byte)] = frame
+
+
+_init_control_frames()
+
+
+class _BusContext:
+    """RS485总线上下文管理器，确保帧间延时和互斥访问"""
+
+    def __init__(self, client: 'ModbusRTUClient'):
+        self._client = client
+        self.serial = None
+        self._locked = False
+
+    def __enter__(self):
+        if not self._client._lock.acquire(timeout=2.0):
+            raise RuntimeError("总线锁获取超时")
+        self._locked = True
+        self.serial = self._client._serial
+        # 帧间延时
+        elapsed = time.time() - self._client._last_send_time
+        if elapsed < self._client.INTER_FRAME_DELAY:
+            time.sleep(self._client.INTER_FRAME_DELAY - elapsed)
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self._client._last_send_time = time.time()
+        if self._locked:
+            self._client._lock.release()
+            self._locked = False
+        return False
+
+
 class ModbusRTUClient:
+    # Modbus RTU帧间最小间隔（秒）
+    # 多设备RS485总线需要足够长的帧间间隔，确保设备有充足时间处理和响应
+    # 实测30ms仍不够，设备响应可能延迟导致总线拥塞
+    INTER_FRAME_DELAY = 0.050  # 50ms
+    # 设备响应等待超时（秒）
+    # Modbus设备典型响应时间5-20ms，留余量80ms
+    RESPONSE_TIMEOUT = 0.080
+
     def __init__(self, config: SerialConfig):
         self._config = config
         self._serial: Optional[serial.Serial] = None
         self._lock = threading.Lock()
         self._connected = False
         self._log_callback = None
+        self._last_send_time: float = 0.0
 
     def set_log_callback(self, callback):
         self._log_callback = callback
@@ -121,28 +177,149 @@ class ModbusRTUClient:
             return False
 
     def disconnect(self):
-        if self._serial and self._serial.is_open:
-            self._serial.close()
+        with self._lock:
+            if self._serial and self._serial.is_open:
+                self._serial.close()
             self._connected = False
             logger.info("串口已断开")
+
+    def acquire_bus(self):
+        """获取RS485总线锁和串口对象，用于非Modbus协议通信（如IMU 0x77协议）
+        用法:
+            with client.acquire_bus() as bus:
+                bus.serial.write(frame)
+                bus.serial.flush()
+                response = bus.serial.read(...)
+        返回 BusContext 上下文管理器，自动处理帧间延时
+        """
+        return _BusContext(self)
+
+    @property
+    def serial_port(self):
+        """获取串口对象（仅用于检查状态，不保证线程安全）"""
+        return self._serial
+
+    def send_control(self, slave_addr: int, data_byte: int) -> bool:
+        """发送预计算的IO控制帧，等待并读取完整设备响应（send-and-read）
+        设备会按Modbus协议回复响应帧，必须完整读取否则响应残留会污染后续通信
+        0x0F响应固定8字节: 从站地址(1) + 功能码(1) + 起始地址(2) + 线圈数量(2) + CRC(2)
+        _last_send_time在响应读取完成后更新，确保下一帧间隔从本帧事务结束算起
+        slave_addr: 1-5
+        data_byte: 0x00=停止, 0x01=注水(DO1), 0x02=抽水(DO2), 0x03=同时开
+        """
+        frame = _CONTROL_FRAMES.get((slave_addr, data_byte))
+        if frame is None:
+            logger.error(f"无效控制参数: 从站={slave_addr}, 数据=0x{data_byte:02X}")
+            return False
+        if not self._serial:
+            logger.error(f"控制帧发送失败: 串口对象为None, 从站={slave_addr}")
+            return False
+        if not self._serial.is_open:
+            logger.error(f"控制帧发送失败: 串口未打开, 从站={slave_addr}")
+            return False
+        if not self._lock.acquire(timeout=1.0):
+            logger.warning(f"控制帧发送跳过(锁超时): 从站={slave_addr}")
+            return False
+        try:
+            # 帧间延时：从上一帧事务结束后算起
+            elapsed = time.time() - self._last_send_time
+            if elapsed < self.INTER_FRAME_DELAY:
+                time.sleep(self.INTER_FRAME_DELAY - elapsed)
+
+            self._serial.reset_input_buffer()
+            self._serial.write(frame)
+            self._serial.flush()
+
+            send_hex = frame.hex(' ').upper()
+            self._emit_log("TX", send_hex)
+
+            # 读取设备响应（0x0F响应固定8字节）
+            # 等待响应到达，超时RESPONSE_TIMEOUT
+            response = b''
+            expected_len = 8
+            deadline = time.time() + self.RESPONSE_TIMEOUT
+            while time.time() < deadline:
+                if not self._serial or not self._serial.is_open:
+                    break
+                waiting = self._serial.in_waiting
+                if waiting > 0:
+                    chunk = self._serial.read(waiting)
+                    if chunk:
+                        response += chunk
+                    if len(response) >= expected_len:
+                        break
+                elif response:
+                    time.sleep(0.002)
+                else:
+                    time.sleep(0.002)
+
+            if response:
+                recv_hex = response.hex(' ').upper()
+                self._emit_log("RX", recv_hex)
+            else:
+                self._emit_log("WARN", f"从站{slave_addr}无响应")
+
+            # 关键：在响应读取完成后更新时间戳
+            # 这样下一帧的INTER_FRAME_DELAY从本帧事务结束算起
+            # 确保设备有足够时间处理命令，避免总线拥塞
+            self._last_send_time = time.time()
+
+            return True
+        except Exception as e:
+            logger.error(f"控制帧发送失败: {e}")
+            return False
+        finally:
+            self._lock.release()
 
     def _send_and_receive(self, frame: bytes, expected_func: int, retry: int = 3) -> bytes:
         if not self._serial or not self._serial.is_open:
             raise ModbusError("串口未连接")
-        with self._lock:
+        if not self._lock.acquire(timeout=2.0):
+            raise ModbusError("总线锁获取超时")
+        try:
             for attempt in range(retry):
                 try:
+                    # 再次检查串口状态（可能被disconnect关闭）
+                    if not self._serial or not self._serial.is_open:
+                        raise ModbusError("串口已关闭")
+
+                    # 帧间延时：确保与上一帧间隔至少INTER_FRAME_DELAY
+                    elapsed = time.time() - self._last_send_time
+                    if elapsed < self.INTER_FRAME_DELAY:
+                        time.sleep(self.INTER_FRAME_DELAY - elapsed)
+
                     self._serial.reset_input_buffer()
-                    self._serial.reset_output_buffer()
                     self._serial.write(frame)
+                    self._serial.flush()  # 确保数据已完全发出，RS485收发切换完成
+                    self._last_send_time = time.time()
                     send_hex = frame.hex(' ').upper()
-                    logger.debug(f"发送: {send_hex}")
                     self._emit_log("TX", send_hex)
-                    response = self._serial.read(256)
+
+                    # 累积读取响应：等待数据到达，无新数据时认为帧结束
+                    response = b''
+                    deadline = time.time() + self._serial.timeout
+                    while time.time() < deadline:
+                        # 再次检查串口状态
+                        if not self._serial or not self._serial.is_open:
+                            raise ModbusError("串口已关闭")
+                        waiting = self._serial.in_waiting
+                        if waiting > 0:
+                            chunk = self._serial.read(waiting)
+                            if chunk:
+                                response += chunk
+                            # 收到数据后等5ms，检查是否还有后续数据
+                            time.sleep(0.005)
+                        elif response:
+                            # 已收到数据且无更多数据，帧结束
+                            break
+                        else:
+                            # 尚未收到任何数据，短暂等待再查
+                            time.sleep(0.002)
+
                     if not response:
                         raise ModbusError("从站无响应(超时)")
+
                     recv_hex = response.hex(' ').upper()
-                    logger.debug(f"接收: {recv_hex}")
                     self._emit_log("RX", recv_hex)
                     return _parse_response(response, expected_func)
                 except ModbusError as e:
@@ -152,6 +329,8 @@ class ModbusRTUClient:
                         time.sleep(0.05)
                     else:
                         raise
+        finally:
+            self._lock.release()
 
     def write_single_coil(self, slave_addr: int, coil_addr: int, value: bool, retry: int = 3) -> bool:
         func_code = 0x05
@@ -181,6 +360,43 @@ class ModbusRTUClient:
         except ModbusError as e:
             logger.error(f"写多线圈失败(从站={slave_addr}, 起始地址={start_addr}): {e}")
             return False
+
+    def write_io_do(self, slave_addr: int, data_byte: int, retry: int = 3) -> bool:
+        """发送IO控制器DO输出指令（功能码0x0F）
+        data_byte: 0x00=停止, 0x01=DO1开, 0x02=DO2开, 0x03=同时开
+        起始地址=0x0000, 线圈数量=0x0002
+        """
+        func_code = 0x0F
+        start_addr = 0x0000
+        coil_count = 0x0002
+        byte_count = 0x01
+        data = struct.pack(">HHB", start_addr, coil_count, byte_count) + bytes([data_byte])
+        frame = _build_frame(slave_addr, func_code, data)
+        try:
+            self._send_and_receive(frame, func_code, retry)
+            return True
+        except ModbusError as e:
+            logger.error(f"IO控制失败(从站={slave_addr}, 数据=0x{data_byte:02X}): {e}")
+            return False
+
+    def read_io_do(self, slave_addr: int, retry: int = 3) -> int:
+        """读取IO控制器DO输出状态（功能码0x01）
+        返回数据字节值：0x00=停止, 0x01=DO1开, 0x02=DO2开, 0x03=同时开
+        起始地址=0x0000, 线圈数量=0x0002
+        """
+        func_code = 0x01
+        start_addr = 0x0000
+        coil_count = 0x0002
+        data = struct.pack(">HH", start_addr, coil_count)
+        frame = _build_frame(slave_addr, func_code, data)
+        try:
+            resp_data = self._send_and_receive(frame, func_code, retry)
+            if len(resp_data) > 0:
+                return resp_data[1]
+            return -1
+        except ModbusError as e:
+            logger.error(f"IO状态读取失败(从站={slave_addr}): {e}")
+            return -1
 
     def read_holding_registers(self, slave_addr: int, start_addr: int, count: int = 1, retry: int = 3) -> list:
         func_code = 0x03

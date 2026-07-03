@@ -19,28 +19,24 @@ class PumpAction(IntEnum):
 @dataclass
 class SerialConfig:
     port: str = "COM3"
-    baudrate: int = 9600
+    baudrate: int = 115200
     bytesize: int = 8
     parity: str = "N"
     stopbits: int = 1
-    timeout: float = 0.5
+    timeout: float = 0.1
 
 
 @dataclass
 class DeviceConfig:
     address: int = 1
-    drain_coil: int = 0x0000
-    fill_coil: int = 0x0001
+    start_coil: int = 0x0000
+    coil_count: int = 2
 
 
 @dataclass
 class IMUConfig:
-    address: int = 6
-    pitch_reg: int = 0x0000
-    roll_reg: int = 0x0001
-    yaw_reg: int = 0x0002
-    data_format: str = "int16"
-    scale_factor: float = 0.01
+    address: int = 0x00
+    command: int = 0x54
 
 
 @dataclass
@@ -69,9 +65,9 @@ class SystemConfig:
     tanks: dict = field(default_factory=lambda: {
         TankId.CENTER: DeviceConfig(address=1),
         TankId.NORTH: DeviceConfig(address=2),
-        TankId.SOUTH: DeviceConfig(address=3),
-        TankId.EAST: DeviceConfig(address=4),
-        TankId.WEST: DeviceConfig(address=5),
+        TankId.WEST: DeviceConfig(address=3),
+        TankId.SOUTH: DeviceConfig(address=4),
+        TankId.EAST: DeviceConfig(address=5),
     })
     imu: IMUConfig = field(default_factory=IMUConfig)
     attitude: AttitudeConfig = field(default_factory=AttitudeConfig)
